@@ -153,9 +153,9 @@
         <div>
           <label>AI Model</label>
           <select id="modelSelect">
-            <option value="gemini-4-carbon">gemini-4-carbon (Max Power)</option>
-            <option value="gemini-4-neon">gemini-4-neon (Fast Frontier)</option>
-            <option value="gemini-helium">gemini-helium (Ultra Fast)</option>
+            <option value="gemini-2.5-pro">gemini-2.5-pro (Max Power)</option>
+            <option value="gemini-2.5-flash">gemini-2.5-flash (Balanced)</option>
+            <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite (Fastest)</option>
           </select>
         </div>
         <div>
@@ -262,9 +262,50 @@
   const savedKey = localStorage.getItem('apexforge_gemini_key');
   if (savedKey) document.getElementById('apiKey').value = savedKey;
 
+  async function refreshAvailableModels() {
+    const apiKey = document.getElementById('apiKey').value.trim();
+    if (!apiKey) return;
+
+    try {
+      const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=100', {
+        headers: { 'x-goog-api-key': apiKey }
+      });
+      if (!res.ok) {
+        const errText = await res.text();
+        let message = errText;
+        try {
+          const errJson = JSON.parse(errText);
+          message = errJson?.error?.message || errJson?.error?.status || errText;
+        } catch (_) {}
+        throw new Error(`HTTP ${res.status}${res.statusText ? ' ' + res.statusText : ''}: ${message}`);
+      }
+
+      const data = await res.json();
+      const models = (data.models || [])
+        .filter(model => model.name?.startsWith('models/gemini-'))
+        .filter(model => model.supportedGenerationMethods?.includes('generateContent'))
+        .map(model => model.name.replace(/^models\//, ''))
+        .filter((name, index, names) => names.indexOf(name) === index);
+
+      if (!models.length) throw new Error('No Gemini models that support generateContent are available for this API key.');
+
+      const select = document.getElementById('modelSelect');
+      const previous = select.value;
+      select.innerHTML = models
+        .map(name => `<option value="${name}">${name}</option>`)
+        .join('');
+      if (models.includes(previous)) select.value = previous;
+      setStatus(`Loaded ${models.length} Gemini models available to this API key.`, false);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      setStatus(`API Key Check Failed: ${detail}`, false);
+    }
+  }
+
   function saveKey() {
     localStorage.setItem('apexforge_gemini_key', document.getElementById('apiKey').value.trim());
-    setStatus('API key saved locally in browser storage.', false);
+    setStatus('API key saved locally in browser storage. Checking available models...', false);
+    refreshAvailableModels();
   }
 
   function loadPreset(k) {
@@ -399,16 +440,18 @@ Requirements:
         },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: systemInstruction }] },
-          contents: [{ role: 'user', parts: [{ text: userMessage }] }],
-          generationConfig: {
-            thinkingConfig: { thinkingLevel: thinkingLevel }
-          }
+          contents: [{ role: 'user', parts: [{ text: userMessage }] }]
         })
       });
 
       if (!res.ok) {
         const errText = await res.text();
-        throw new Error(`HTTP ${res.status}: ${errText.slice(0, 140)}`);
+        let apiMessage = errText;
+        try {
+          const errJson = JSON.parse(errText);
+          apiMessage = errJson?.error?.message || errJson?.error?.status || errText;
+        } catch (_) {}
+        throw new Error(`HTTP ${res.status}${res.statusText ? ' ' + res.statusText : ''}: ${apiMessage}`);
       }
 
       const data = await res.json();
@@ -421,7 +464,9 @@ Requirements:
       setStatus(`Done! Forged with ${model} at ${new Date().toLocaleTimeString()}`, false);
       document.querySelector('.tab').click();
     } catch (err) {
-      setStatus(`API Error: ${err.message}`, false);
+      const detail = err instanceof Error ? err.message : String(err);
+      setStatus(`API Error: ${detail}`, false);
+      document.getElementById('statusRight').textContent = `Failed: ${model}`;
     }
   }
 
@@ -440,6 +485,7 @@ Requirements:
 
   // Initial boot
   updateArtifacts('TradeYard Pro', buildOfflineScaffold('TradeYard Pro', document.getElementById('appPrompt').value));
+  refreshAvailableModels();
 </script>
 </body>
 </html>
